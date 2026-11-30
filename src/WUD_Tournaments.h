@@ -1,17 +1,14 @@
 #pragma once
-// WUD_Tournaments — điều khiển xe RC ESP32 qua BLE từ web gamepad NQFT.
+// WUD_Tournaments — kết nối ESP32 với web gamepad NQFT qua Bluetooth và NHẬN dữ liệu điều khiển.
+// Thư viện KHÔNG điều khiển động cơ: đọc Car.data() rồi tự viết phần chạy xe.
 //
 // Yêu cầu: board "esp32 by Espressif Systems" v3.x trở lên, thư viện NimBLE-Arduino v2.x.
 // Dùng object có sẵn `Car`:
 //
-//   void setup() { Car.setName("AA11"); Car.wheelFL(32, 33, 25, false); ...; Car.begin(); }
-//   void loop()  { Car.update(); Car.driveFromRemote(); }
-//
-// Tốc độ: mức Chậm / Vừa / Nhanh trên web = PWM 140 / 200 / 255 (Car.speedPwm()).
+//   void setup() { Car.setName("AA11"); Car.begin(); }          // BLE
+//            hoặc Car.beginSerial(Serial2, 16, 17);              // HC-05 / JDY-33
+//   void loop()  { Car.update(); const WUD_Data& d = Car.data(); ... d.x, d.y, d.buttons ... }
 
 #include "WUD_Protocol.h"
-#include "drivers/WUD_MotorDriver.h"
-#include "drivers/WUD_L298N.h"
-#include "WUD_Wheel.h"
-#include "WUD_Button.h"
+#include "WUD_Data.h"
 #include "WUD_Car.h"
