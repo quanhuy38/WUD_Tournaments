@@ -79,7 +79,7 @@ void setup() {
   analogWrite(BL_EN, 0);
   analogWrite(BR_EN, 0);
 
-  Car.setName("AA11"); // tên trên app: RC-Car-AA11
+  Car.setName("AA11"); // tên trên app: RC-Car-AA11. Không bắt buộc. Lưu ý phải viết theo cấu trúc chữ - chữ - số - số
   Car.begin(0);
 }
 
