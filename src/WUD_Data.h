@@ -4,7 +4,7 @@
 
 // Thông số web gửi xuống khi bấm "Lưu vào xe" (ô CONFIG). Thư viện chỉ NHẬN và LƯU vào flash;
 // dùng hay không là việc của code bạn (ví dụ nhân trim vào PWM bánh tương ứng).
-struct WUD_Config {
+struct CarConfig {
   uint8_t trim[4];      // "Bù công suất" FL, FR, BL, BR: 0..100 %
   uint8_t minPwm;       // "PWM tối thiểu" khi bánh đang quay: 0..255
   uint8_t invertMask;   // "Đảo chiều": bit 0..3 = FL, FR, BL, BR
@@ -14,9 +14,9 @@ struct WUD_Config {
 };
 
 // TOÀN BỘ dữ liệu nhận được từ web, cập nhật mỗi lần gọi Car.update().
-// Đọc bằng:  const WUD_Data& d = Car.data();   rồi  d.x, d.y, d.wasPressed(WUD_BIT_CROSS) ...
+// Đọc bằng:  const CarData& d = Car.data();   rồi  d.x, d.y, d.wasPressed(BTN_CROSS) ...
 // Chỉ đọc; thư viện không điều khiển động cơ, bạn tự viết phần chạy xe từ các giá trị này.
-class WUD_Data {
+class CarData {
 public:
   // ===== Kết nối =====
   bool connected = false;     // đang kết nối với web
@@ -30,8 +30,8 @@ public:
   // Joystick: ĐỘ KÉO -100..100, kéo càng xa số càng lớn, thả tay = 0. (Lái bằng D-pad thì x = y = 0.)
   int8_t y = 0;               // trục dọc: dương = kéo LÊN (tiến), âm = kéo XUỐNG (lùi)
   int8_t x = 0;               // trục ngang: dương = kéo PHẢI, âm = kéo TRÁI
-  // Nút đang giữ, mỗi bit 1 nút: bit 0..7 = WUD_BIT_FUNC1 ... WUD_BIT_TURN_RIGHT,
-  // bit 8..11 = D-pad WUD_BIT_UP, WUD_BIT_DOWN, WUD_BIT_LEFT, WUD_BIT_RIGHT.
+  // Nút đang giữ, mỗi bit 1 nút: bit 0..7 = BTN_FUNC1 ... BTN_TURN_RIGHT,
+  // bit 8..11 = D-pad BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT.
   uint16_t buttons = 0;
   uint16_t pressed = 0;       // nút VỪA NHẤN trong lần update() này (0 -> 1)
   uint16_t released = 0;      // nút VỪA THẢ trong lần update() này (1 -> 0; failsafe cũng tính)
@@ -53,11 +53,11 @@ public:
   }
 
   // ===== Ô CONFIG: thông số "Lưu vào xe" (lưu flash, còn sau khi tắt nguồn) =====
-  WUD_Config config = {{100, 100, 100, 100}, 0, 0, 100, false, {{0}}};
+  CarConfig config = {{100, 100, 100, 100}, 0, 0, 100, false, {{0}}};
   bool configChanged = false; // true trong đúng lần update() vừa nhận CONFIG mới
 
   // ===== Gói TEST: nút KIỂM TRA ở trang Động cơ (chạy thử 1 bánh) =====
   bool testActive = false;          // web đang giữ nút KIỂM TRA
-  uint8_t testWheel = WUD_TEST_STOP; // 0 = FL, 1 = FR, 2 = BL, 3 = BR; WUD_TEST_STOP = không thử
+  uint8_t testWheel = TEST_STOP; // 0 = FL, 1 = FR, 2 = BL, 3 = BR; TEST_STOP = không thử
   int8_t testSpeed = 0;             // tốc độ muốn chạy thử: -100..100 (web dùng 40)
 };

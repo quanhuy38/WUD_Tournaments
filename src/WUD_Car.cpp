@@ -10,7 +10,7 @@
 #include "esp32-hal-alloc-ble-mem.h"
 #endif
 
-WUD_Car Car;
+RcCar Car;
 
 namespace {
 
@@ -44,9 +44,9 @@ int clamp100(int v) { return v > 100 ? 100 : (v < -100 ? -100 : v); }
 const char* buttonList(uint16_t mask, char* buf, size_t len) {
   size_t n = 0;
   buf[0] = '\0';
-  for (uint8_t i = 0; i < WUD_Data::BUTTON_COUNT; i++) {
+  for (uint8_t i = 0; i < CarData::BUTTON_COUNT; i++) {
     if (!(mask & (1u << i))) continue;
-    n += snprintf(buf + n, n < len ? len - n : 0, "%s%s", n ? "+" : "", WUD_Data::buttonName(i));
+    n += snprintf(buf + n, n < len ? len - n : 0, "%s%s", n ? "+" : "", CarData::buttonName(i));
   }
   return n ? buf : "-";
 }
@@ -65,8 +65,8 @@ void unpackSigns(uint8_t b, int8_t* m) {
   }
 }
 
-void encodeConfig(const WUD_Config& c, uint8_t* out) {
-  out[0] = WUD_CONFIG_VERSION;
+void encodeConfig(const CarConfig& c, uint8_t* out) {
+  out[0] = CONFIG_VERSION;
   for (int i = 0; i < 4; i++) out[1 + i] = c.trim[i];
   out[5] = c.minPwm;
   out[6] = c.invertMask;
@@ -76,11 +76,11 @@ void encodeConfig(const WUD_Config& c, uint8_t* out) {
 }
 
 // Nhận cả v1 (8 byte, không có ma trận) và v2 (12 byte).
-bool decodeConfig(const uint8_t* in, size_t len, WUD_Config& c) {
-  if (len < WUD_CONFIG_V1_LEN) return false;
+bool decodeConfig(const uint8_t* in, size_t len, CarConfig& c) {
+  if (len < CONFIG_V1_LEN) return false;
   if (in[0] == 1) {
     c.customMatrix = false;
-  } else if (in[0] == 2 && len >= WUD_CONFIG_PACKET_LEN) {
+  } else if (in[0] == 2 && len >= CONFIG_PACKET_LEN) {
     c.customMatrix = in[8] & 1;
     for (int a = 0; a < 3; a++) unpackSigns(in[9 + a], c.matrix[a]);
   } else {
@@ -95,7 +95,7 @@ bool decodeConfig(const uint8_t* in, size_t len, WUD_Config& c) {
 
 class ServerCallbacks : public NimBLEServerCallbacks {
 public:
-  explicit ServerCallbacks(WUD_Car* car) : _car(car) {}
+  explicit ServerCallbacks(RcCar* car) : _car(car) {}
   void onConnect(NimBLEServer* server, NimBLEConnInfo& info) override {
     _car->_bleConnected(true);
     server->updateConnParams(info.getConnHandle(), CONN_MIN_INTERVAL, CONN_MAX_INTERVAL,
@@ -107,21 +107,21 @@ public:
   }
 
 private:
-  WUD_Car* _car;
+  RcCar* _car;
 };
 
 // Một lớp gọi lại cho cả 3 characteristic ghi (CONTROL, CONFIG, TEST).
 class WriteCallbacks : public NimBLECharacteristicCallbacks {
 public:
-  using Handler = void (WUD_Car::*)(const uint8_t*, size_t);
-  WriteCallbacks(WUD_Car* car, Handler h) : _car(car), _h(h) {}
+  using Handler = void (RcCar::*)(const uint8_t*, size_t);
+  WriteCallbacks(RcCar* car, Handler h) : _car(car), _h(h) {}
   void onWrite(NimBLECharacteristic* chr, NimBLEConnInfo&) override {
     NimBLEAttValue v = chr->getValue();
     (_car->*_h)(v.data(), v.length());
   }
 
 private:
-  WUD_Car* _car;
+  RcCar* _car;
   Handler _h;
 };
 
@@ -129,9 +129,9 @@ private:
 
 // ============================================================================
 
-WUD_Car::WUD_Car() : _log(&Serial) {}
+RcCar::RcCar() : _log(&Serial) {}
 
-void WUD_Car::logf(const char* fmt, ...) {
+void RcCar::logf(const char* fmt, ...) {
   if (!_log) return;
   char buf[192];
   va_list ap;
@@ -144,7 +144,7 @@ void WUD_Car::logf(const char* fmt, ...) {
 // ----------------------------------------------------------------------------
 // 1. Kết nối
 
-bool WUD_Car::setName(const char* code) {
+bool RcCar::setName(const char* code) {
   if (_begun) {
     logf("[BT] setName() phai goi truoc begin()\n");
     return false;
@@ -168,28 +168,28 @@ bool WUD_Car::setName(const char* code) {
       return false;
     }
   }
-  snprintf(_name, sizeof(_name), "%s%c%c%c%c", WUD_DEVICE_NAME_PREFIX, c[0], c[1], c[2], c[3]);
+  snprintf(_name, sizeof(_name), "%s%c%c%c%c", DEVICE_NAME_PREFIX, c[0], c[1], c[2], c[3]);
   return true;
 }
 
 // Phần chung của begin() và beginSerial(): LED, cấu hình trong flash, tên.
-bool WUD_Car::beginCommon(bool debugMode) {
+bool RcCar::beginCommon(bool debugMode) {
   _debugMode = debugMode;
-  _ledPin = WUD_LED_PIN;
+  _ledPin = STATUS_LED_PIN;
   if (_ledPin >= 0) {
     pinMode(_ledPin, OUTPUT);
     digitalWrite(_ledPin, LOW);
   }
   loadConfig();
-  enterFailsafe(WUD_StopReason::Boot);
+  enterFailsafe(StopReason::Boot);
   if (_name[0] == '\0') {
     uint64_t mac = ESP.getEfuseMac();
-    snprintf(_name, sizeof(_name), "%s%04X", WUD_DEVICE_NAME_PREFIX, (unsigned)((mac >> 32) & 0xFFFF));
+    snprintf(_name, sizeof(_name), "%s%04X", DEVICE_NAME_PREFIX, (unsigned)((mac >> 32) & 0xFFFF));
   }
   return true;
 }
 
-bool WUD_Car::beginSerial(HardwareSerial& port, int rxPin, int txPin, uint32_t baud, bool debugMode) {
+bool RcCar::beginSerial(HardwareSerial& port, int rxPin, int txPin, uint32_t baud, bool debugMode) {
   if (_begun) return true;
   if (!beginCommon(debugMode)) return false;
   port.begin(baud, SERIAL_8N1, rxPin, txPin);
@@ -197,11 +197,11 @@ bool WUD_Car::beginSerial(HardwareSerial& port, int rxPin, int txPin, uint32_t b
   _data.classic = true;
   _begun = true;
   logf("[BT] Che do Bluetooth Classic (UART RX=%d TX=%d, %lu baud), ten %s (protocol v%d). Cho ket noi...\n",
-       rxPin, txPin, (unsigned long)baud, _name, WUD_PROTOCOL_VERSION);
+       rxPin, txPin, (unsigned long)baud, _name, PROTOCOL_VERSION);
   return true;
 }
 
-bool WUD_Car::begin(bool debugMode) {
+bool RcCar::begin(bool debugMode) {
   if (_begun) return true;
   if (!beginCommon(debugMode)) return false;
 
@@ -212,34 +212,34 @@ bool WUD_Car::begin(bool debugMode) {
 
   NimBLEServer* server = NimBLEDevice::createServer();
   server->setCallbacks(new ServerCallbacks(this));
-  NimBLEService* service = server->createService(WUD_SERVICE_UUID);
+  NimBLEService* service = server->createService(CAR_SERVICE_UUID);
 
   NimBLECharacteristic* control = service->createCharacteristic(
-      WUD_CONTROL_CHAR_UUID, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE);
-  control->setCallbacks(new WriteCallbacks(this, &WUD_Car::_bleControl));
+      CONTROL_CHAR_UUID, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE);
+  control->setCallbacks(new WriteCallbacks(this, &RcCar::_bleControl));
 
   _telemetryChar = service->createCharacteristic(
-      WUD_TELEMETRY_CHAR_UUID, NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ);
-  uint8_t zero[WUD_TELEMETRY_PACKET_LEN] = {0};
+      TELEMETRY_CHAR_UUID, NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ);
+  uint8_t zero[TELEMETRY_PACKET_LEN] = {0};
   _telemetryChar->setValue(zero, sizeof(zero));
 
   _configChar = service->createCharacteristic(
-      WUD_CONFIG_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE);
-  _configChar->setCallbacks(new WriteCallbacks(this, &WUD_Car::_bleConfig));
-  uint8_t cfg[WUD_CONFIG_PACKET_LEN];
+      CONFIG_CHAR_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE);
+  _configChar->setCallbacks(new WriteCallbacks(this, &RcCar::_bleConfig));
+  uint8_t cfg[CONFIG_PACKET_LEN];
   encodeConfig(_data.config, cfg);
   _configChar->setValue(cfg, sizeof(cfg));
 
   NimBLECharacteristic* test = service->createCharacteristic(
-      WUD_TEST_CHAR_UUID, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE);
-  test->setCallbacks(new WriteCallbacks(this, &WUD_Car::_bleTest));
+      TEST_CHAR_UUID, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE);
+  test->setCallbacks(new WriteCallbacks(this, &RcCar::_bleTest));
   // NimBLE 2.x tự bật service khi server chạy, không cần service->start().
 
   // UUID 128-bit (18 byte) + tên không vừa 31 byte của gói quảng bá
   // -> UUID ở advertising data, tên ở scan response.
   NimBLEAdvertisementData advData;
   advData.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
-  advData.addServiceUUID(NimBLEUUID(WUD_SERVICE_UUID));
+  advData.addServiceUUID(NimBLEUUID(CAR_SERVICE_UUID));
   NimBLEAdvertisementData scanData;
   scanData.setName(_name);
 
@@ -249,33 +249,33 @@ bool WUD_Car::begin(bool debugMode) {
   adv->start();
 
   _begun = true;
-  logf("[BLE] Dang phat song: %s (protocol v%d). Cho ket noi...\n", _name, WUD_PROTOCOL_VERSION);
+  logf("[BLE] Dang phat song: %s (protocol v%d). Cho ket noi...\n", _name, PROTOCOL_VERSION);
   return true;
 }
 
 // ----------------------------------------------------------------------------
 // Task BLE (chỉ ghi biến atomic / vùng đệm có khoá, không xử lý gì thêm)
 
-void WUD_Car::_bleConnected(bool on) {
+void RcCar::_bleConnected(bool on) {
   _hasPacket = false;
   _connectedRaw = on;
 }
 
-void WUD_Car::_bleControl(const uint8_t* d, size_t len) {
-  if (len < WUD_CONTROL_PACKET_LEN) return;  // gói không hợp lệ
+void RcCar::_bleControl(const uint8_t* d, size_t len) {
+  if (len < CONTROL_PACKET_LEN) return;  // gói không hợp lệ
   // Byte 4 (v6): PWM của mức tốc độ. Web cũ gửi 4 byte -> 255. 0 coi như 255.
-  _speedPwm = (len >= WUD_CONTROL_SPEED_LEN && d[4]) ? d[4] : 255;
+  _speedPwm = (len >= CONTROL_SPEED_LEN && d[4]) ? d[4] : 255;
   // Byte 5 (v8): 4 nút D-pad. Web cũ không gửi -> 0.
-  _dpad = len >= WUD_CONTROL_FULL_LEN ? (d[5] & 0x0F) : 0;
+  _dpad = len >= CONTROL_FULL_LEN ? (d[5] & 0x0F) : 0;
   _packet = (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16) | ((uint32_t)d[3] << 24);
   _packetMs = millis();
   _packetCount++;
   _hasPacket = true;
 }
 
-void WUD_Car::_bleConfig(const uint8_t* d, size_t len) {
-  if (len < WUD_CONFIG_V1_LEN) return;
-  if (len > WUD_CONFIG_PACKET_LEN) len = WUD_CONFIG_PACKET_LEN;
+void RcCar::_bleConfig(const uint8_t* d, size_t len) {
+  if (len < CONFIG_V1_LEN) return;
+  if (len > CONFIG_PACKET_LEN) len = CONFIG_PACKET_LEN;
   portENTER_CRITICAL(&g_cfgMux);
   memcpy(_cfgPending, d, len);
   _cfgPendingLen = len;
@@ -283,8 +283,8 @@ void WUD_Car::_bleConfig(const uint8_t* d, size_t len) {
   portEXIT_CRITICAL(&g_cfgMux);
 }
 
-void WUD_Car::_bleTest(const uint8_t* d, size_t len) {
-  if (len < WUD_TEST_PACKET_LEN) return;
+void RcCar::_bleTest(const uint8_t* d, size_t len) {
+  if (len < TEST_PACKET_LEN) return;
   _testPacket = (uint16_t)d[0] | ((uint16_t)d[1] << 8);
   _testMs = millis();
   _hasTest = true;
@@ -293,7 +293,7 @@ void WUD_Car::_bleTest(const uint8_t* d, size_t len) {
 // ----------------------------------------------------------------------------
 // 2. Nhận dữ liệu
 
-void WUD_Car::update() {
+void RcCar::update() {
   uint32_t now = millis();
   _data.changed = false;
   _data.pressed = 0;
@@ -308,7 +308,7 @@ void WUD_Car::update() {
     if (_onConnect) _onConnect();
   } else if (!conn && _data.connected) {
     _data.connected = false;
-    enterFailsafe(WUD_StopReason::Disconnect);
+    enterFailsafe(StopReason::Disconnect);
     logf(_serial ? "[BT] Mat ket noi (khong nhan duoc du lieu)\n" : "[BLE] Mat ket noi, dang phat song lai\n");
     if (_onDisconnect) _onDisconnect();
   }
@@ -320,7 +320,7 @@ void WUD_Car::update() {
     // lastMs có thể mới hơn `now` nếu gói đến ngay sau khi đọc millis()
     uint32_t elapsed = (int32_t)(now - lastMs) > 0 ? now - lastMs : 0;
     if (elapsed > FAILSAFE_TIMEOUT_MS) {
-      if (!_data.failsafe) enterFailsafe(WUD_StopReason::Timeout);
+      if (!_data.failsafe) enterFailsafe(StopReason::Timeout);
     } else {
       if (_data.failsafe) {
         _data.failsafe = false;
@@ -337,7 +337,7 @@ void WUD_Car::update() {
                    (int8_t)clamp100((int8_t)((p >> 8) & 0xFF)), buttons);
     }
   } else if (_data.connected && !_data.failsafe) {
-    enterFailsafe(WUD_StopReason::Timeout);
+    enterFailsafe(StopReason::Timeout);
   }
 
   processTest(now);
@@ -351,7 +351,7 @@ void WUD_Car::update() {
 }
 
 // So với gói trước: chỉ báo thay đổi khi x, y hoặc nút khác đi (seq không tính).
-void WUD_Car::applyControl(uint8_t seq, int8_t x, int8_t y, uint16_t flags) {
+void RcCar::applyControl(uint8_t seq, int8_t x, int8_t y, uint16_t flags) {
   uint16_t old = _data.buttons;
   bool changed = x != _data.x || y != _data.y || flags != old;
   _data.seq = seq;
@@ -380,7 +380,7 @@ void WUD_Car::applyControl(uint8_t seq, int8_t x, int8_t y, uint16_t flags) {
 }
 
 // Mất lệnh: thả mọi nút, x = y = 0. Code của bạn nên dừng động cơ khi data().failsafe = true.
-void WUD_Car::enterFailsafe(WUD_StopReason reason) {
+void RcCar::enterFailsafe(StopReason reason) {
   _data.failsafe = true;
   bool changed = _data.x != 0 || _data.y != 0 || _data.buttons != 0;
   _data.released |= _data.buttons;
@@ -396,8 +396,8 @@ void WUD_Car::enterFailsafe(WUD_StopReason reason) {
 
 // Nút KIỂM TRA trên web: chỉ ghi vào data() (bánh nào, tốc độ bao nhiêu), không chạy động cơ.
 // Hết gói TEST quá TEST_TIMEOUT_MS, nhận 0xFF hoặc mất kết nối -> testActive = false.
-void WUD_Car::processTest(uint32_t now) {
-  uint8_t wheel = WUD_TEST_STOP;
+void RcCar::processTest(uint32_t now) {
+  uint8_t wheel = TEST_STOP;
   int speed = 0;
   if (_data.connected && _hasTest) {
     uint32_t lastMs = _testMs;
@@ -417,7 +417,7 @@ void WUD_Car::processTest(uint32_t now) {
     _data.testSpeed = (int8_t)speed;
   } else if (_data.testActive) {
     _data.testActive = false;
-    _data.testWheel = WUD_TEST_STOP;
+    _data.testWheel = TEST_STOP;
     _data.testSpeed = 0;
     _hasTest = false;
     logf("[TEST] Dung chay thu\n");
@@ -427,8 +427,8 @@ void WUD_Car::processTest(uint32_t now) {
 // ----------------------------------------------------------------------------
 // 3. Ô CONFIG
 
-void WUD_Car::processConfig() {
-  uint8_t raw[WUD_CONFIG_PACKET_LEN];
+void RcCar::processConfig() {
+  uint8_t raw[CONFIG_PACKET_LEN];
   size_t len = 0;
   bool has;
   portENTER_CRITICAL(&g_cfgMux);
@@ -441,7 +441,7 @@ void WUD_Car::processConfig() {
   portEXIT_CRITICAL(&g_cfgMux);
   if (!has) return;
 
-  WUD_Config c = _data.config;
+  CarConfig c = _data.config;
   if (!decodeConfig(raw, len, c)) {
     logf("[CFG] Bo qua: phien ban cau hinh %u khong ho tro\n", raw[0]);
     return;
@@ -449,7 +449,7 @@ void WUD_Car::processConfig() {
   _data.config = c;
   _data.configChanged = true;
   saveConfig();
-  uint8_t out[WUD_CONFIG_PACKET_LEN];
+  uint8_t out[CONFIG_PACKET_LEN];
   encodeConfig(_data.config, out);
   if (_configChar) _configChar->setValue(out, sizeof(out));
   logf("[CFG] trim FL=%u FR=%u BL=%u BR=%u minPwm=%u dao=0x%X xoay=%u ma tran=%s\n", c.trim[0], c.trim[1],
@@ -457,21 +457,21 @@ void WUD_Car::processConfig() {
   if (_onConfigChange) _onConfigChange();
 }
 
-void WUD_Car::loadConfig() {
+void RcCar::loadConfig() {
   Preferences prefs;
   if (!prefs.begin(PREFS_NS, true)) return;  // chưa có gì trong flash
-  uint8_t raw[WUD_CONFIG_PACKET_LEN];
+  uint8_t raw[CONFIG_PACKET_LEN];
   size_t n = prefs.getBytesLength(PREFS_KEY);  // 8 byte (v1, bản cũ) hoặc 12 byte (v2)
-  if (n >= WUD_CONFIG_V1_LEN && n <= sizeof(raw) && prefs.getBytes(PREFS_KEY, raw, n) == n) {
+  if (n >= CONFIG_V1_LEN && n <= sizeof(raw) && prefs.getBytes(PREFS_KEY, raw, n) == n) {
     decodeConfig(raw, n, _data.config);
   }
   prefs.end();
 }
 
-void WUD_Car::saveConfig() {
+void RcCar::saveConfig() {
   Preferences prefs;
   if (!prefs.begin(PREFS_NS, false)) return;
-  uint8_t raw[WUD_CONFIG_PACKET_LEN];
+  uint8_t raw[CONFIG_PACKET_LEN];
   encodeConfig(_data.config, raw);
   prefs.putBytes(PREFS_KEY, raw, sizeof(raw));
   prefs.end();
@@ -480,12 +480,12 @@ void WUD_Car::saveConfig() {
 // ----------------------------------------------------------------------------
 // Telemetry, LED, pin
 
-uint16_t WUD_Car::readBatteryMv() {
+uint16_t RcCar::readBatteryMv() {
   if (_batPin < 0) return 0;
   return (uint16_t)(analogReadMilliVolts(_batPin) * _batRatio);
 }
 
-void WUD_Car::reportPwm(int fl, int fr, int bl, int br) {
+void RcCar::reportPwm(int fl, int fr, int bl, int br) {
   const int v[4] = {fl, fr, bl, br};
   for (int i = 0; i < 4; i++) {
     int16_t c = (int16_t)(v[i] > 255 ? 255 : (v[i] < -255 ? -255 : v[i]));
@@ -495,17 +495,17 @@ void WUD_Car::reportPwm(int fl, int fr, int bl, int br) {
   _pwmReported = true;
 }
 
-void WUD_Car::sendTelemetry() {
+void RcCar::sendTelemetry() {
   if (!_telemetryChar && !_serial) return;
   uint16_t mv = readBatteryMv();
-  uint8_t buf[WUD_TELEMETRY_PWM_LEN] = {
+  uint8_t buf[TELEMETRY_PWM_LEN] = {
       (uint8_t)(mv & 0xFF),
       (uint8_t)(mv >> 8),
-      (uint8_t)((_data.failsafe ? WUD_TELEMETRY_FAILSAFE : 0) | WUD_TELEMETRY_SPEED_PWM |
-                (_pwmReported ? WUD_TELEMETRY_PWM_REPORT : 0)),
+      (uint8_t)((_data.failsafe ? TELEMETRY_FAILSAFE : 0) | TELEMETRY_SPEED_PWM |
+                (_pwmReported ? TELEMETRY_PWM_REPORT : 0)),
       _data.seq,
   };
-  uint8_t len = WUD_TELEMETRY_PACKET_LEN;
+  uint8_t len = TELEMETRY_PACKET_LEN;
   if (_pwmReported) {  // v7: |PWM| từng bánh + byte chiều
     uint8_t dir = 0;
     for (int i = 0; i < 4; i++) {
@@ -513,18 +513,18 @@ void WUD_Car::sendTelemetry() {
       if (_pwm[i] < 0) dir |= 1 << i;
     }
     buf[8] = dir;
-    len = WUD_TELEMETRY_PWM_LEN;
+    len = TELEMETRY_PWM_LEN;
   }
   _pwmDirty = false;
   if (_serial) {
-    wudWriteFrame(*_serial, WUD_FRAME_TELEMETRY, buf, len);
+    writeFrame(*_serial, FRAME_TELEMETRY, buf, len);
     return;
   }
   _telemetryChar->setValue(buf, len);
   _telemetryChar->notify();
 }
 
-void WUD_Car::updateLed(uint32_t now) {
+void RcCar::updateLed(uint32_t now) {
   if (_ledPin < 0) return;
   bool on;
   if (!_data.connected) on = (now / LED_SLOW_MS) % 2;      // chờ kết nối
@@ -536,7 +536,7 @@ void WUD_Car::updateLed(uint32_t now) {
 // ----------------------------------------------------------------------------
 // Bluetooth Classic (beginSerial): đọc frame từ UART, đưa vào cùng đường xử lý với BLE.
 
-void WUD_Car::pollSerial(uint32_t now) {
+void RcCar::pollSerial(uint32_t now) {
   // Giới hạn mỗi vòng để loop() không bị kẹt nếu có nhiều byte rác.
   for (int n = 0; n < 128 && _serial->available() > 0; n++) {
     if (_parser.feed((uint8_t)_serial->read())) {
@@ -548,31 +548,31 @@ void WUD_Car::pollSerial(uint32_t now) {
   if (_connectedRaw && now - _lastRxMs > SERIAL_LINK_TIMEOUT_MS) _connectedRaw = false;
 }
 
-void WUD_Car::handleFrame(uint8_t type, const uint8_t* d, uint8_t len) {
+void RcCar::handleFrame(uint8_t type, const uint8_t* d, uint8_t len) {
   switch (type) {
-    case WUD_FRAME_CONTROL:
+    case FRAME_CONTROL:
       _bleControl(d, len);
       break;
-    case WUD_FRAME_CONFIG:
+    case FRAME_CONFIG:
       _bleConfig(d, len);
       processConfig();  // áp dụng ngay để lần CONFIG_READ ngay sau trả giá trị mới
       break;
-    case WUD_FRAME_CONFIG_READ: {
-      uint8_t out[WUD_CONFIG_PACKET_LEN];
+    case FRAME_CONFIG_READ: {
+      uint8_t out[CONFIG_PACKET_LEN];
       encodeConfig(_data.config, out);
-      wudWriteFrame(*_serial, WUD_FRAME_CONFIG, out, sizeof(out));
+      writeFrame(*_serial, FRAME_CONFIG, out, sizeof(out));
       break;
     }
-    case WUD_FRAME_TEST:
+    case FRAME_TEST:
       _bleTest(d, len);
       break;
-    case WUD_FRAME_HELLO: {
+    case FRAME_HELLO: {
       uint8_t out[2 + sizeof(_name)];
-      out[0] = WUD_PROTOCOL_VERSION;
-      out[1] = WUD_HELLO_CAP_CONFIG | WUD_HELLO_CAP_TEST;
+      out[0] = PROTOCOL_VERSION;
+      out[1] = HELLO_CAP_CONFIG | HELLO_CAP_TEST;
       uint8_t n = (uint8_t)strnlen(_name, sizeof(_name));
       memcpy(out + 2, _name, n);
-      wudWriteFrame(*_serial, WUD_FRAME_HELLO, out, (uint8_t)(2 + n));
+      writeFrame(*_serial, FRAME_HELLO, out, (uint8_t)(2 + n));
       break;
     }
     default:

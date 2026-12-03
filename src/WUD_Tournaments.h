@@ -7,7 +7,7 @@
 //
 //   void setup() { Car.setName("AA11"); Car.begin(); }          // BLE
 //            hoặc Car.beginSerial(Serial2, 16, 17);              // HC-05 / JDY-33
-//   void loop()  { Car.update(); const WUD_Data& d = Car.data(); ... d.x, d.y, d.buttons ... }
+//   void loop()  { Car.update(); const CarData& d = Car.data(); ... d.x, d.y, d.buttons ... }
 
 #include "WUD_Protocol.h"
 #include "WUD_Data.h"

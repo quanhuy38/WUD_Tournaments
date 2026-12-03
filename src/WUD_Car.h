@@ -9,22 +9,22 @@
 // Chân LED báo trạng thái, tự chọn (không phải tham số):
 // LED_BUILTIN nếu board có định nghĩa, ngược lại GPIO2 (LED trên đa số ESP32 DevKit).
 #if defined(LED_BUILTIN)
-#define WUD_LED_PIN LED_BUILTIN
+constexpr int STATUS_LED_PIN = LED_BUILTIN;
 #else
-#define WUD_LED_PIN 2
+constexpr int STATUS_LED_PIN = 2;
 #endif
 
 class NimBLECharacteristic;
 
-enum class WUD_StopReason : uint8_t { Boot, Timeout, Disconnect };
+enum class StopReason : uint8_t { Boot, Timeout, Disconnect };
 
 // Kết nối Bluetooth với web gamepad NQFT và NHẬN dữ liệu. Không điều khiển động cơ:
 // đọc Car.data() rồi tự viết phần chạy xe.
-class WUD_Car {
+class RcCar {
 public:
   using Callback = std::function<void()>;
 
-  WUD_Car();
+  RcCar();
 
   // ===== 1. Kết nối =====
 
@@ -33,7 +33,7 @@ public:
   bool setName(const char* code);
   const char* name() const { return _name; }
 
-  // Bật BLE (ESP32) và phát sóng. LED ở WUD_LED_PIN tự chớp theo trạng thái:
+  // Bật BLE (ESP32) và phát sóng. LED ở STATUS_LED_PIN tự chớp theo trạng thái:
   // nháy chậm = chờ kết nối, nháy nhanh = failsafe, sáng liên tục = đang nhận lệnh.
   // debugMode: 1 (mặc định) = in dữ liệu nhận được ([CMD], [BTN]) ra Serial; 0 = không in.
   bool begin(bool debugMode = true);
@@ -53,7 +53,7 @@ public:
   void update();
 
   // Toàn bộ dữ liệu nhận được (xem WUD_Data.h).
-  const WUD_Data& data() const { return _data; }
+  const CarData& data() const { return _data; }
 
   // Gọi lại khi: vừa kết nối / vừa mất kết nối / x, y hoặc nút đổi / nhận CONFIG mới.
   void onConnect(Callback cb) { _onConnect = cb; }
@@ -85,7 +85,7 @@ public:
 private:
   bool beginCommon(bool debugMode);
   void applyControl(uint8_t seq, int8_t x, int8_t y, uint16_t buttons);
-  void enterFailsafe(WUD_StopReason reason);
+  void enterFailsafe(StopReason reason);
   void processConfig();
   void processTest(uint32_t now);
   void loadConfig();
@@ -97,7 +97,7 @@ private:
   void pollSerial(uint32_t now);
   void handleFrame(uint8_t type, const uint8_t* d, uint8_t len);
 
-  WUD_Data _data;
+  CarData _data;
 
   // Trạng thái dùng chung giữa task BLE và loop().
   std::atomic<uint32_t> _packet{0};
@@ -107,10 +107,10 @@ private:
   std::atomic<uint8_t> _speedPwm{255};
   std::atomic<uint8_t> _dpad{0};  // v8: byte 5 của CONTROL
   std::atomic<bool> _connectedRaw{false};
-  uint8_t _cfgPending[WUD_CONFIG_PACKET_LEN] = {0};
+  uint8_t _cfgPending[CONFIG_PACKET_LEN] = {0};
   size_t _cfgPendingLen = 0;
   bool _cfgHasPending = false;
-  std::atomic<uint16_t> _testPacket{WUD_TEST_STOP};  // byte thấp = bánh, byte cao = tốc độ
+  std::atomic<uint16_t> _testPacket{TEST_STOP};  // byte thấp = bánh, byte cao = tốc độ
   std::atomic<uint32_t> _testMs{0};
   std::atomic<bool> _hasTest{false};
 
@@ -128,7 +128,7 @@ private:
   bool _pwmDirty = false;
 
   HardwareSerial* _serial = nullptr;  // != nullptr: chế độ Bluetooth Classic (beginSerial)
-  WUD_FrameParser _parser;
+  FrameParser _parser;
   uint32_t _lastRxMs = 0;
 
   NimBLECharacteristic* _telemetryChar = nullptr;
@@ -137,4 +137,4 @@ private:
   Callback _onConnect, _onDisconnect, _onChange, _onConfigChange;
 };
 
-extern WUD_Car Car;
+extern RcCar Car;
