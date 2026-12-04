@@ -58,9 +58,9 @@ Ví dụ đầy đủ: **File → Examples → WUD_Tournaments** (chia 2 thư m�
 
 | Ví dụ | Nội dung | Bản |
 |---|---|---|
-| `ESP32/ReceiveData` · `Arduino/ReceiveData` | Khung nhận gói CONTROL: joystick, 8 nút, D-pad, mức tốc độ, in ra Serial Monitor | Chỉ board (+ MKE-M15 cho Arduino) |
-| `ESP32/ButtonControl` · `Arduino/ButtonControl` | Khung 8 nút: △ tiến, ✕ lùi, nút quẹo xoay, FUNC1/FUNC2 đổi tốc độ | Board + 2 L298N |
-| `ESP32/DriveCar` · `Arduino/DriveCar` | Lái xe bằng joystick hoặc D-pad: tiến, lùi, xoay trái, xoay phải | Board + 2 L298N |
+| `ESP32/ReceiveData` · `Arduino/ReceiveData` | Khung nhận gói CONTROL: joystick, 8 nút, D-pad, mức tốc độ, in ra Serial Monitor *(ESP32: `115200` · Arduino: `9600`, tắt telemetry nhị phân)* | Chỉ board (+ MKE-M15 cho Arduino) |
+| `ESP32/ButtonControl` · `Arduino/ButtonControl` | Khung 8 nút: △ tiến, ✕ lùi, nút quẹo xoay, FUNC1/FUNC2 đổi tốc độ *(Arduino dùng `D0/D1` truyền nhị phân + `reportPwm`, không in chữ ra Serial Monitor)* | Board + 2 L298N |
+| `ESP32/DriveCar` · `Arduino/DriveCar` | Lái xe bằng joystick hoặc D-pad: tiến, lùi, xoay trái, xoay phải *(Arduino dùng `D0/D1` truyền nhị phân + `reportPwm`, không in chữ ra Serial Monitor)* | Board + 2 L298N |
 
 ## Việc cần làm: bắt buộc và tùy chọn
 
@@ -258,7 +258,9 @@ Car.reportPwm(-200, 200, -200, 200);   // xoay trái tại chỗ
 
 - Luôn gọi `Car.update()` ở đầu `loop()`. Không dùng `delay()` dài: xe sẽ phản hồi chậm và dễ bị failsafe.
 - Luôn dừng động cơ khi `!d.connected || d.failsafe`.
-- **Khi cắm MKE-M15 / HC-05 vào `D0 / D1` trên Arduino Uno / Nano:** rút module ra khỏi `D0/D1` (hoặc gạt công tắc UART) trước khi bấm **Upload**, nạp xong cắm lại rồi **bấm Reset** trên Arduino để tự đổi tên MKE-M15. Với HC-05 trần (không có mạch chuyển mức 3.3V/5V như MKE-M15), chân `RX` module phải nối qua cầu phân áp 1 kΩ / 2 kΩ.
+- **Khi cắm MKE-M15 / HC-05 vào `D0 / D1` trên Arduino Uno / Nano:**
+  - Rút module ra khỏi `D0/D1` (hoặc gạt công tắc UART) trước khi bấm **Upload**, nạp xong cắm lại rồi **bấm Reset** trên Arduino để tự đổi tên MKE-M15. Với HC-05 trần (không có mạch chuyển mức 3.3V/5V như MKE-M15), chân `RX` module phải nối qua cầu phân áp 1 kΩ / 2 kΩ.
+  - **Về Serial Monitor:** hai ví dụ lái xe (`Arduino/DriveCar`, `Arduino/ButtonControl`) dùng cổng `Serial` (`D0/D1`, `9600 baud`) để trao đổi **gói nhị phân** (`HELLO` / `TELEMETRY` / `Car.reportPwm`) với MKE-M15 và **không in chữ ra Serial Monitor** — mở Serial Monitor ở `9600` hay `115200` sẽ thấy ký tự lạ nhị phân hoặc trống (đây là bình thường). Khi cần kiểm tra dữ liệu nhận được trên Serial Monitor, dùng ví dụ **`Arduino/ReceiveData`** (đã gọi `Car.setTelemetryEnabled(false)`) và mở Serial Monitor ở đúng **`9600 baud`**.
 - Lần đầu chạy thử nên kê xe lên cao để bánh quay tự do.
 - Từ bản **0.9.0**: hỗ trợ cả **Arduino AVR** (Uno / Nano / Mega) và **ESP32**; `Car.setName()` nhận 4 ký tự ASCII bất kỳ (tự gắn `RC-Car-`, và `-SPP` cho chế độ SPP của MKE-M15 qua `setMkeName`); ví dụ tách làm 2 thư mục `ESP32/` và `Arduino/`.
 - Từ bản **0.8.0**: các tên đã bỏ tiền tố `WUD_`: `WUD_BIT_UP` → `BTN_UP`, `WUD_Data` → `CarData`, `WUD_Config` → `CarConfig`, `WUD_LED_PIN` → `STATUS_LED_PIN`. Code viết cho bản cũ cần đổi tên theo.
