@@ -6,6 +6,8 @@ CarConfig	KEYWORD1
 Car	KEYWORD1
 
 setName	KEYWORD2
+setMkeName	KEYWORD2
+setTelemetryEnabled	KEYWORD2
 begin	KEYWORD2
 beginSerial	KEYWORD2
 update	KEYWORD2

@@ -1,13 +1,30 @@
 #include "WUD_Car.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(ESP32)
 #include <NimBLEDevice.h>
 #include <Preferences.h>
-#include <stdarg.h>
 
 // Core esp32 4.x giải phóng bộ nhớ BLE lúc khởi động nếu không thư viện nào báo đang dùng BLE.
 // NimBLE-Arduino 2.5.x chưa báo, nên thư viện này tự báo; thiếu dòng này NimBLEDevice::init() thất bại.
 // Core 3.x không có header này và không giải phóng bộ nhớ BLE.
 #if __has_include("esp32-hal-alloc-ble-mem.h")
 #include "esp32-hal-alloc-ble-mem.h"
+#endif
+#elif defined(__AVR__)
+#define WUD_USE_AVR_EEPROM 1
+#include <avr/eeprom.h>
+#include <avr/pgmspace.h>
+#endif
+
+// Trên AVR (RAM 2 KB): đặt chuỗi định dạng log trong Flash (PROGMEM) để tiết kiệm SRAM.
+#if defined(__AVR__)
+#define WUD_LOGF(fmt, ...) logf_P(PSTR(fmt), ##__VA_ARGS__)
+#else
+#define WUD_LOGF(...) logf(__VA_ARGS__)
 #endif
 
 RcCar Car;
@@ -21,10 +38,11 @@ constexpr uint32_t PWM_REPORT_MIN_MS      = 50;    // PWM đổi -> gửi teleme
 constexpr uint32_t LOG_INTERVAL_MS        = 200;   // giới hạn tần suất log [CMD]
 constexpr uint32_t LED_SLOW_MS            = 500;   // chờ kết nối
 constexpr uint32_t LED_FAST_MS            = 100;   // failsafe
-// Bluetooth Classic không báo kết nối/ngắt như BLE: coi là "đã kết nối" khi còn nhận frame.
+// Bluetooth UART không báo kết nối/ngắt như BLE nội bộ: coi là "đã kết nối" khi còn nhận frame.
 constexpr uint32_t SERIAL_LINK_TIMEOUT_MS = 1500;
 
-// Thông số kết nối (đơn vị 1.25 ms; timeout đơn vị 10 ms).
+#if defined(ESP32)
+// Thông số kết nối BLE (đơn vị 1.25 ms; timeout đơn vị 10 ms).
 constexpr uint16_t CONN_MIN_INTERVAL = 6;    // 7.5 ms
 constexpr uint16_t CONN_MAX_INTERVAL = 12;   // 15 ms
 constexpr uint16_t CONN_LATENCY      = 0;
@@ -33,10 +51,14 @@ constexpr uint16_t CONN_TIMEOUT      = 200;  // 2 s
 constexpr const char* PREFS_NS  = "wud";
 constexpr const char* PREFS_KEY = "cfg";
 
+portMUX_TYPE g_cfgMux = portMUX_INITIALIZER_UNLOCKED;
+#elif defined(WUD_USE_AVR_EEPROM)
+constexpr uintptr_t EEPROM_ADDR = 0;
+constexpr uint8_t EEPROM_MAGIC  = 0x5A;
+#endif
+
 const char* const WHEEL_NAMES[4] = {"FL", "FR", "BL", "BR"};
 const char* const STOP_REASONS[3] = {"boot", "command timeout", "disconnected"};
-
-portMUX_TYPE g_cfgMux = portMUX_INITIALIZER_UNLOCKED;
 
 int clamp100(int v) { return v > 100 ? 100 : (v < -100 ? -100 : v); }
 
@@ -93,6 +115,7 @@ bool decodeConfig(const uint8_t* in, size_t len, CarConfig& c) {
   return true;
 }
 
+#if defined(ESP32)
 class ServerCallbacks : public NimBLEServerCallbacks {
 public:
   explicit ServerCallbacks(RcCar* car) : _car(car) {}
@@ -124,6 +147,7 @@ private:
   RcCar* _car;
   Handler _h;
 };
+#endif
 
 }  // namespace
 
@@ -133,7 +157,11 @@ RcCar::RcCar() : _log(&Serial) {}
 
 void RcCar::logf(const char* fmt, ...) {
   if (!_log) return;
+#if defined(ESP32)
   char buf[192];
+#else
+  char buf[96];
+#endif
   va_list ap;
   va_start(ap, fmt);
   vsnprintf(buf, sizeof(buf), fmt, ap);
@@ -141,38 +169,37 @@ void RcCar::logf(const char* fmt, ...) {
   _log->print(buf);
 }
 
+#if defined(__AVR__)
+void RcCar::logf_P(const char* fmtP, ...) {
+  if (!_log) return;
+  char buf[96];
+  va_list ap;
+  va_start(ap, fmtP);
+  vsnprintf_P(buf, sizeof(buf), fmtP, ap);
+  va_end(ap);
+  _log->print(buf);
+}
+#endif
+
 // ----------------------------------------------------------------------------
 // 1. Kết nối
 
 bool RcCar::setName(const char* code) {
   if (_begun) {
-    logf("[BT] setName() phai goi truoc begin()\n");
+    WUD_LOGF("[BT] setName() phai goi truoc begin()\n");
     return false;
   }
-  if (!code || strlen(code) != 4) {
-    logf("[BT] Ten '%s' khong hop le: can 2 chu + 2 so, vi du AA11\n", code ? code : "");
+  if (!wud_detail::isValidCarCode(code)) {
+    WUD_LOGF("[BT] Ten '%s' khong hop le: can dung 4 ky tu ASCII, vi du AA11\n", code ? code : "");
     return false;
   }
-  char c[4];
-  for (int i = 0; i < 4; i++) c[i] = code[i];
-  for (int i = 0; i < 2; i++) {
-    if (c[i] >= 'a' && c[i] <= 'z') c[i] -= 'a' - 'A';
-    if (c[i] < 'A' || c[i] > 'Z') {
-      logf("[BT] Ten '%s' khong hop le: 2 ky tu dau phai la chu A-Z\n", code);
-      return false;
-    }
-  }
-  for (int i = 2; i < 4; i++) {
-    if (c[i] < '0' || c[i] > '9') {
-      logf("[BT] Ten '%s' khong hop le: 2 ky tu cuoi phai la so 0-9\n", code);
-      return false;
-    }
-  }
-  snprintf(_name, sizeof(_name), "%s%c%c%c%c", DEVICE_NAME_PREFIX, c[0], c[1], c[2], c[3]);
+  memcpy(_code, code, 4);
+  _code[4] = '\0';
+  snprintf(_name, sizeof(_name), "%s%.4s", DEVICE_NAME_PREFIX, _code);
   return true;
 }
 
-// Phần chung của begin() và beginSerial(): LED, cấu hình trong flash, tên.
+// Phần chung của begin() và beginSerial(): LED, cấu hình trong flash/EEPROM, tên mặc định.
 bool RcCar::beginCommon(bool debugMode) {
   _debugMode = debugMode;
   _ledPin = STATUS_LED_PIN;
@@ -183,24 +210,67 @@ bool RcCar::beginCommon(bool debugMode) {
   loadConfig();
   enterFailsafe(StopReason::Boot);
   if (_name[0] == '\0') {
+#if defined(ESP32)
     uint64_t mac = ESP.getEfuseMac();
     snprintf(_name, sizeof(_name), "%s%04X", DEVICE_NAME_PREFIX, (unsigned)((mac >> 32) & 0xFFFF));
+#else
+    snprintf(_name, sizeof(_name), "%sUNO1", DEVICE_NAME_PREFIX);
+#endif
   }
   return true;
 }
 
-bool RcCar::beginSerial(HardwareSerial& port, int rxPin, int txPin, uint32_t baud, bool debugMode) {
+bool RcCar::beginSerial(Stream& port, bool debugMode) {
   if (_begun) return true;
+  // Nếu Bluetooth dùng chính cổng Serial (D0/D1 trên Arduino Uno), tắt log nội bộ để tránh trộn chữ vào frame.
+  if (static_cast<Print*>(&port) == _log) _log = nullptr;
   if (!beginCommon(debugMode)) return false;
-  port.begin(baud, SERIAL_8N1, rxPin, txPin);
   _serial = &port;
   _data.classic = true;
   _begun = true;
-  logf("[BT] Che do Bluetooth Classic (UART RX=%d TX=%d, %lu baud), ten %s (protocol v%d). Cho ket noi...\n",
-       rxPin, txPin, (unsigned long)baud, _name, PROTOCOL_VERSION);
+  if (_code[0] != '\0') setMkeName(_code);
+  WUD_LOGF("[BT] Che do Bluetooth UART, ten %s (protocol v%d). Cho ket noi...\n", _name, PROTOCOL_VERSION);
   return true;
 }
 
+bool RcCar::beginSerial(HardwareSerial& port, uint32_t baud, bool debugMode) {
+  if (_begun) return true;
+  port.begin(baud);
+  return beginSerial(static_cast<Stream&>(port), debugMode);
+}
+
+#if defined(ESP32)
+bool RcCar::beginSerial(HardwareSerial& port, int rxPin, int txPin, uint32_t baud, bool debugMode) {
+  if (_begun) return true;
+  port.begin(baud, SERIAL_8N1, rxPin, txPin);
+  if (!beginSerial(static_cast<Stream&>(port), debugMode)) return false;
+  WUD_LOGF("[BT] UART RX=%d TX=%d, %lu baud\n", rxPin, txPin, (unsigned long)baud);
+  return true;
+}
+#endif
+
+bool RcCar::setMkeName(const char* code) {
+  if (!_serial) {
+    WUD_LOGF("[BT] setMkeName() chi dung sau beginSerial()\n");
+    return false;
+  }
+  if (!wud_detail::isValidCarCode(code)) {
+    WUD_LOGF("[BT] Ten '%s' khong hop le: can dung 4 ky tu ASCII, vi du AA11\n", code ? code : "");
+    return false;
+  }
+  memcpy(_code, code, 4);
+  _code[4] = '\0';
+  snprintf(_name, sizeof(_name), "%s%.4s", DEVICE_NAME_PREFIX, _code);
+  bool ok = ::setMkeName(*_serial, _code);
+  if (ok) {
+    WUD_LOGF("[BT] Da dong bo ten MKE-M15: %s / %s-SPP\n", _name, _name);
+  } else {
+    WUD_LOGF("[BT] Khong vao duoc che do AT cua MKE-M15 (dang ket noi hoac sai day/baud)\n");
+  }
+  return ok;
+}
+
+#if defined(ESP32)
 bool RcCar::begin(bool debugMode) {
   if (_begun) return true;
   if (!beginCommon(debugMode)) return false;
@@ -252,9 +322,10 @@ bool RcCar::begin(bool debugMode) {
   logf("[BLE] Dang phat song: %s (protocol v%d). Cho ket noi...\n", _name, PROTOCOL_VERSION);
   return true;
 }
+#endif
 
 // ----------------------------------------------------------------------------
-// Task BLE (chỉ ghi biến atomic / vùng đệm có khoá, không xử lý gì thêm)
+// Nhận gói từ BLE task (ESP32) hoặc từ pollSerial (UART)
 
 void RcCar::_bleConnected(bool on) {
   _hasPacket = false;
@@ -276,11 +347,15 @@ void RcCar::_bleControl(const uint8_t* d, size_t len) {
 void RcCar::_bleConfig(const uint8_t* d, size_t len) {
   if (len < CONFIG_V1_LEN) return;
   if (len > CONFIG_PACKET_LEN) len = CONFIG_PACKET_LEN;
+#if defined(ESP32)
   portENTER_CRITICAL(&g_cfgMux);
+#endif
   memcpy(_cfgPending, d, len);
   _cfgPendingLen = len;
   _cfgHasPending = true;
+#if defined(ESP32)
   portEXIT_CRITICAL(&g_cfgMux);
+#endif
 }
 
 void RcCar::_bleTest(const uint8_t* d, size_t len) {
@@ -304,12 +379,14 @@ void RcCar::update() {
   bool conn = _connectedRaw;
   if (conn && !_data.connected) {
     _data.connected = true;
-    logf(_serial ? "[BT] Da ket noi (Bluetooth Classic): %s\n" : "[BLE] Da ket noi: %s\n", _name);
+    if (_serial) WUD_LOGF("[BT] Da ket noi (Bluetooth UART): %s\n", _name);
+    else WUD_LOGF("[BLE] Da ket noi: %s\n", _name);
     if (_onConnect) _onConnect();
   } else if (!conn && _data.connected) {
     _data.connected = false;
     enterFailsafe(StopReason::Disconnect);
-    logf(_serial ? "[BT] Mat ket noi (khong nhan duoc du lieu)\n" : "[BLE] Mat ket noi, dang phat song lai\n");
+    if (_serial) WUD_LOGF("[BT] Mat ket noi\n");
+    else WUD_LOGF("[BLE] Mat ket noi. Dang phat song lai...\n");
     if (_onDisconnect) _onDisconnect();
   }
 
@@ -324,15 +401,16 @@ void RcCar::update() {
     } else {
       if (_data.failsafe) {
         _data.failsafe = false;
-        logf("[SAFE] Nhan lenh tro lai\n");
+        WUD_LOGF("[SAFE] Nhan lenh tro lai\n");
       }
       uint32_t p = _packet;
       _data.lastPacketMs = lastMs;
       _data.packets = _packetCount;
       uint8_t pwm = _speedPwm;
-      if (pwm != _data.speedPwm && _debugMode) logf("[CMD] muc toc do: PWM %u\n", pwm);
+      if (pwm != _data.speedPwm && _debugMode) WUD_LOGF("[CMD] muc toc do: PWM %u\n", pwm);
       _data.speedPwm = pwm;
-      uint16_t buttons = (uint16_t)((p >> 24) & 0xFF) | ((uint16_t)_dpad.load() << 8);  // D-pad = bit 8..11
+      uint8_t dpad = _dpad;
+      uint16_t buttons = (uint16_t)((p >> 24) & 0xFF) | ((uint16_t)dpad << 8);  // D-pad = bit 8..11
       applyControl((uint8_t)(p & 0xFF), (int8_t)clamp100((int8_t)((p >> 16) & 0xFF)),
                    (int8_t)clamp100((int8_t)((p >> 8) & 0xFF)), buttons);
     }
@@ -343,7 +421,8 @@ void RcCar::update() {
   processTest(now);
 
   uint32_t sinceTelemetry = now - _lastTelemetryMs;
-  if (_data.connected && (sinceTelemetry >= TELEMETRY_INTERVAL_MS || (_pwmDirty && sinceTelemetry >= PWM_REPORT_MIN_MS))) {
+  if (_data.connected && _telemetryEnabled &&
+      (sinceTelemetry >= TELEMETRY_INTERVAL_MS || (_pwmDirty && sinceTelemetry >= PWM_REPORT_MIN_MS))) {
     _lastTelemetryMs = now;
     sendTelemetry();
   }
@@ -364,16 +443,16 @@ void RcCar::applyControl(uint8_t seq, int8_t x, int8_t y, uint16_t flags) {
   _data.released = old & ~flags;  // 1 -> 0
   _data.changed = true;
 
-  if (_debugMode) {  // DebugMode = 0 -> không in dữ liệu nhận được
+  if (_debugMode && _log) {  // DebugMode = 0 -> không in dữ liệu nhận được
     char a[112], b[112];
     if (_data.pressed || _data.released) {
-      logf("[BTN] nhan=%s tha=%s\n", buttonList(_data.pressed, a, sizeof a),
-           buttonList(_data.released, b, sizeof b));
+      WUD_LOGF("[BTN] nhan=%s tha=%s\n", buttonList(_data.pressed, a, sizeof a),
+               buttonList(_data.released, b, sizeof b));
     }
     uint32_t now = millis();
     if (now - _lastLogMs >= LOG_INTERVAL_MS) {
       _lastLogMs = now;
-      logf("[CMD] seq=%3u x=%4d y=%4d btn=%s\n", seq, x, y, buttonList(flags, a, sizeof a));
+      WUD_LOGF("[CMD] seq=%3u x=%4d y=%4d btn=%s\n", seq, x, y, buttonList(flags, a, sizeof a));
     }
   }
   if (_onChange) _onChange();
@@ -387,7 +466,7 @@ void RcCar::enterFailsafe(StopReason reason) {
   _data.x = 0;
   _data.y = 0;
   _data.buttons = 0;
-  logf("[SAFE] Mat lenh: %s\n", STOP_REASONS[(uint8_t)reason]);
+  WUD_LOGF("[SAFE] Mat lenh: %s\n", STOP_REASONS[(uint8_t)reason]);
   if (changed) {
     _data.changed = true;
     if (_onChange) _onChange();
@@ -410,7 +489,7 @@ void RcCar::processTest(uint32_t now) {
   }
   if (wheel < 4) {
     if (!_data.testActive || wheel != _data.testWheel) {
-      logf("[TEST] Web yeu cau chay thu banh %s, toc do %d\n", WHEEL_NAMES[wheel], speed);
+      WUD_LOGF("[TEST] Web yeu cau chay thu banh %s, toc do %d\n", WHEEL_NAMES[wheel], speed);
     }
     _data.testActive = true;
     _data.testWheel = wheel;
@@ -420,7 +499,7 @@ void RcCar::processTest(uint32_t now) {
     _data.testWheel = TEST_STOP;
     _data.testSpeed = 0;
     _hasTest = false;
-    logf("[TEST] Dung chay thu\n");
+    WUD_LOGF("[TEST] Dung chay thu\n");
   }
 }
 
@@ -431,33 +510,40 @@ void RcCar::processConfig() {
   uint8_t raw[CONFIG_PACKET_LEN];
   size_t len = 0;
   bool has;
+#if defined(ESP32)
   portENTER_CRITICAL(&g_cfgMux);
+#endif
   has = _cfgHasPending;
   if (has) {
     memcpy(raw, _cfgPending, sizeof(raw));
     len = _cfgPendingLen;
   }
   _cfgHasPending = false;
+#if defined(ESP32)
   portEXIT_CRITICAL(&g_cfgMux);
+#endif
   if (!has) return;
 
   CarConfig c = _data.config;
   if (!decodeConfig(raw, len, c)) {
-    logf("[CFG] Bo qua: phien ban cau hinh %u khong ho tro\n", raw[0]);
+    WUD_LOGF("[CFG] Bo qua: phien ban cau hinh %u khong ho tro\n", raw[0]);
     return;
   }
   _data.config = c;
   _data.configChanged = true;
   saveConfig();
+#if defined(ESP32)
   uint8_t out[CONFIG_PACKET_LEN];
   encodeConfig(_data.config, out);
   if (_configChar) _configChar->setValue(out, sizeof(out));
-  logf("[CFG] trim FL=%u FR=%u BL=%u BR=%u minPwm=%u dao=0x%X xoay=%u ma tran=%s\n", c.trim[0], c.trim[1],
-       c.trim[2], c.trim[3], c.minPwm, c.invertMask, c.turnSpeed, c.customMatrix ? "tuy chinh" : "mac dinh");
+#endif
+  WUD_LOGF("[CFG] trim FL=%u FR=%u BL=%u BR=%u minPwm=%u dao=0x%X xoay=%u ma tran=%s\n", c.trim[0], c.trim[1],
+           c.trim[2], c.trim[3], c.minPwm, c.invertMask, c.turnSpeed, c.customMatrix ? "tuy chinh" : "mac dinh");
   if (_onConfigChange) _onConfigChange();
 }
 
 void RcCar::loadConfig() {
+#if defined(ESP32)
   Preferences prefs;
   if (!prefs.begin(PREFS_NS, true)) return;  // chưa có gì trong flash
   uint8_t raw[CONFIG_PACKET_LEN];
@@ -466,15 +552,32 @@ void RcCar::loadConfig() {
     decodeConfig(raw, n, _data.config);
   }
   prefs.end();
+#elif defined(WUD_USE_AVR_EEPROM)
+  if (eeprom_read_byte((const uint8_t*)EEPROM_ADDR) != EEPROM_MAGIC) return;
+  uint8_t raw[CONFIG_PACKET_LEN];
+  for (uint8_t i = 0; i < CONFIG_PACKET_LEN; i++) {
+    raw[i] = eeprom_read_byte((const uint8_t*)(EEPROM_ADDR + 1 + i));
+  }
+  decodeConfig(raw, CONFIG_PACKET_LEN, _data.config);
+#endif
 }
 
 void RcCar::saveConfig() {
+#if defined(ESP32)
   Preferences prefs;
   if (!prefs.begin(PREFS_NS, false)) return;
   uint8_t raw[CONFIG_PACKET_LEN];
   encodeConfig(_data.config, raw);
   prefs.putBytes(PREFS_KEY, raw, sizeof(raw));
   prefs.end();
+#elif defined(WUD_USE_AVR_EEPROM)
+  uint8_t raw[CONFIG_PACKET_LEN];
+  encodeConfig(_data.config, raw);
+  eeprom_update_byte((uint8_t*)EEPROM_ADDR, EEPROM_MAGIC);
+  for (uint8_t i = 0; i < CONFIG_PACKET_LEN; i++) {
+    eeprom_update_byte((uint8_t*)(EEPROM_ADDR + 1 + i), raw[i]);
+  }
+#endif
 }
 
 // ----------------------------------------------------------------------------
@@ -482,7 +585,11 @@ void RcCar::saveConfig() {
 
 uint16_t RcCar::readBatteryMv() {
   if (_batPin < 0) return 0;
+#if defined(ESP32)
   return (uint16_t)(analogReadMilliVolts(_batPin) * _batRatio);
+#else
+  return (uint16_t)(analogRead(_batPin) * (5000.0f / 1023.0f) * _batRatio);
+#endif
 }
 
 void RcCar::reportPwm(int fl, int fr, int bl, int br) {
@@ -496,7 +603,11 @@ void RcCar::reportPwm(int fl, int fr, int bl, int br) {
 }
 
 void RcCar::sendTelemetry() {
+#if defined(ESP32)
   if (!_telemetryChar && !_serial) return;
+#else
+  if (!_serial) return;
+#endif
   uint16_t mv = readBatteryMv();
   uint8_t buf[TELEMETRY_PWM_LEN] = {
       (uint8_t)(mv & 0xFF),
@@ -520,8 +631,10 @@ void RcCar::sendTelemetry() {
     writeFrame(*_serial, FRAME_TELEMETRY, buf, len);
     return;
   }
+#if defined(ESP32)
   _telemetryChar->setValue(buf, len);
   _telemetryChar->notify();
+#endif
 }
 
 void RcCar::updateLed(uint32_t now) {
@@ -534,7 +647,7 @@ void RcCar::updateLed(uint32_t now) {
 }
 
 // ----------------------------------------------------------------------------
-// Bluetooth Classic (beginSerial): đọc frame từ UART, đưa vào cùng đường xử lý với BLE.
+// Bluetooth UART (beginSerial): đọc frame từ UART, đưa vào cùng đường xử lý với BLE.
 
 void RcCar::pollSerial(uint32_t now) {
   // Giới hạn mỗi vòng để loop() không bị kẹt nếu có nhiều byte rác.
@@ -558,6 +671,7 @@ void RcCar::handleFrame(uint8_t type, const uint8_t* d, uint8_t len) {
       processConfig();  // áp dụng ngay để lần CONFIG_READ ngay sau trả giá trị mới
       break;
     case FRAME_CONFIG_READ: {
+      if (!_telemetryEnabled) break;
       uint8_t out[CONFIG_PACKET_LEN];
       encodeConfig(_data.config, out);
       writeFrame(*_serial, FRAME_CONFIG, out, sizeof(out));
@@ -567,15 +681,15 @@ void RcCar::handleFrame(uint8_t type, const uint8_t* d, uint8_t len) {
       _bleTest(d, len);
       break;
     case FRAME_HELLO: {
+      if (!_telemetryEnabled) break;
       uint8_t out[2 + sizeof(_name)];
       out[0] = PROTOCOL_VERSION;
       out[1] = HELLO_CAP_CONFIG | HELLO_CAP_TEST;
-      uint8_t n = (uint8_t)strnlen(_name, sizeof(_name));
+      size_t n = strlen(_name);
+      if (n > 14) n = 14;
       memcpy(out + 2, _name, n);
       writeFrame(*_serial, FRAME_HELLO, out, (uint8_t)(2 + n));
       break;
     }
-    default:
-      break;
   }
 }

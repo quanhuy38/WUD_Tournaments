@@ -17,7 +17,7 @@
 
 void setup() {
   Serial.begin(115200);
-  Car.setName("AA11"); // tên trên app: RC-Car-AA11. Không bắt buộc. Lưu ý phải viết theo cấu trúc chữ - chữ - số - số
+  Car.setName("AA11"); // tên trên app: RC-Car-AA11 (4 ký tự bất kỳ, không bắt buộc)
   Car.begin(0);
   Serial.println("Dang cho web ket noi...");
 }

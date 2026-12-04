@@ -47,14 +47,9 @@ const int BR_IN1 = 21;
 const int BR_IN2 = 22;
 const int BR_EN  = 23;
 
-// ======================= KHAI BÁO PWM =======================
-// analogWrite(chân EN, giá trị): 0 = đứng, 255 = chạy hết tốc độ.
-const int PWM_FREQ = 1000;  // tần số băm xung (Hz). L298N chạy tốt ở 1–5 kHz
-const int PWM_BITS = 8;     // độ phân giải: 8 bit = 0..255
-const int PWM_MAX  = 255;   // = 2^PWM_BITS - 1
-
-int tocDo = 200;             // tốc độ đang dùng (0..255), đổi bằng FUNC1 / FUNC2
-const int BUOC_TOC_DO = 25;  // mỗi lần bấm FUNC1 / FUNC2 tăng / giảm bao nhiêu
+const int PWM_MAX     = 255;  // analogWrite mặc định trên ESP32: 1000 Hz, 8 bit (0..255)
+int tocDo             = 200;  // tốc độ đang dùng (0..255), đổi bằng FUNC1 / FUNC2
+const int BUOC_TOC_DO = 25;   // mỗi lần bấm FUNC1 / FUNC2 tăng / giảm bao nhiêu
 
 bool dangChay = false;       // true khi có bánh đang quay
 
@@ -63,23 +58,13 @@ bool dangChay = false;       // true khi có bánh đang quay
 void setup() {
   Serial.begin(115200);
 
-  // Chân chọn chiều: output
-  pinMode(FL_IN1, OUTPUT);  pinMode(FL_IN2, OUTPUT);
-  pinMode(FR_IN1, OUTPUT);  pinMode(FR_IN2, OUTPUT);
-  pinMode(BL_IN1, OUTPUT);  pinMode(BL_IN2, OUTPUT);
-  pinMode(BR_IN1, OUTPUT);  pinMode(BR_IN2, OUTPUT);
+  // Chân chọn chiều & dừng 4 bánh lúc khởi động
+  pinMode(FL_IN1, OUTPUT);  pinMode(FL_IN2, OUTPUT);  analogWrite(FL_EN, 0);
+  pinMode(FR_IN1, OUTPUT);  pinMode(FR_IN2, OUTPUT);  analogWrite(FR_EN, 0);
+  pinMode(BL_IN1, OUTPUT);  pinMode(BL_IN2, OUTPUT);  analogWrite(BL_EN, 0);
+  pinMode(BR_IN1, OUTPUT);  pinMode(BR_IN2, OUTPUT);  analogWrite(BR_EN, 0);
 
-  // Chân PWM: đặt tần số và độ phân giải cho từng chân EN
-  analogWriteFrequency(FL_EN, PWM_FREQ);  analogWriteResolution(FL_EN, PWM_BITS);
-  analogWriteFrequency(FR_EN, PWM_FREQ);  analogWriteResolution(FR_EN, PWM_BITS);
-  analogWriteFrequency(BL_EN, PWM_FREQ);  analogWriteResolution(BL_EN, PWM_BITS);
-  analogWriteFrequency(BR_EN, PWM_FREQ);  analogWriteResolution(BR_EN, PWM_BITS);
-  analogWrite(FL_EN, 0);
-  analogWrite(FR_EN, 0);
-  analogWrite(BL_EN, 0);
-  analogWrite(BR_EN, 0);
-
-  Car.setName("AA11"); // tên trên app: RC-Car-AA11. Không bắt buộc. Lưu ý phải viết theo cấu trúc chữ - chữ - số - số
+  Car.setName("AA11"); // tên trên app: RC-Car-AA11 (4 ký tự bất kỳ, không bắt buộc)
   Car.begin(0);
 }
 
