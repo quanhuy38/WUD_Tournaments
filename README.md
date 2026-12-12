@@ -5,7 +5,7 @@ Thư viện Arduino cho xe RC dùng **ESP32** hoặc **Arduino Uno / Nano / Mega
 Thư viện **chỉ nhận dữ liệu** từ tay cầm (joystick, D-pad, các nút). Thư viện **không điều khiển động cơ**: thí sinh tự viết code chạy từng bánh bằng `digitalWrite` và `analogWrite`.
 
 - Đặt tên Bluetooth 4 ký tự bất kỳ: `RC-Car-AA11` (và tự gắn `RC-Car-AA11-SPP` cho mạch MKE-M15 / JDY-33), LED báo trạng thái kết nối
-- Kết nối bằng BLE nội bộ của ESP32, hoặc module Bluetooth UART (**MKE-M15 / JDY-33** chạy được cả BLE lẫn Classic, **HC-05 / HC-06** Classic)
+- Kết nối bằng BLE nội bộ của ESP32, hoặc module Bluetooth UART (**MKE-M15 / JDY-33** chạy được cả BLE lẫn Classic)
 - Đọc joystick (độ kéo −100..100), 4 nút D-pad, 8 nút với `isPressed` / `wasPressed` / `wasReleased`
 - Failsafe: mất tín hiệu 500 ms hoặc mất kết nối thì thả mọi nút, joystick về 0
 - Báo PWM thật của 4 bánh lên web bằng `Car.reportPwm(...)`
@@ -13,7 +13,7 @@ Thư viện **chỉ nhận dữ liệu** từ tay cầm (joystick, D-pad, các n
 ## Yêu cầu
 
 - **ESP32:** board **esp32 by Espressif Systems v3.x trở lên** (đã thử với 4.0.0) + thư viện **NimBLE-Arduino v2.x** (Library Manager tự cài kèm)
-- **Arduino Uno / Nano / Mega (AVR):** board **Arduino AVR Boards** có sẵn (không cần NimBLE) + module Bluetooth UART (MKE-M15 / JDY-33 hoặc HC-05 / HC-06)
+- **Arduino Uno / Nano / Mega (AVR):** board **Arduino AVR Boards** có sẵn (không cần NimBLE) + module Bluetooth UART (MKE-M15 / JDY-33)
 - Giao thức **v8** (`docs/protocol.md` trong repo NQFT)
 
 ## Bắt đầu nhanh
@@ -38,7 +38,7 @@ void loop() {
 }
 ```
 
-**Arduino Uno / Nano (MKE-M15 / HC-05 cắm thẳng `D0 / D1`):**
+**Arduino Uno / Nano (MKE-M15 cắm thẳng `D0 / D1`):**
 ```cpp
 #include <WUD_Tournaments.h>
 
@@ -71,7 +71,7 @@ Ví dụ đầy đủ: **File → Examples → WUD_Tournaments** (chia 2 thư m�
 | Cài board | **ESP32:** `esp32 by Espressif Systems` v3.x trở lên (Board Manager). **Arduino:** `Arduino AVR Boards` có sẵn |
 | Cài thư viện phụ thuộc | **ESP32:** `NimBLE-Arduino` v2.x (Library Manager tự cài kèm). **Arduino AVR:** không cần NimBLE |
 | Include | `#include <WUD_Tournaments.h>`. Object `Car` có sẵn, không cần tạo |
-| Khởi động kết nối | Trong `setup()`, chọn **một**:<br>• ESP32 BLE nội bộ: `Car.begin()`<br>• ESP32 + MKE-M15 / HC-05: `Car.beginSerial(Serial2, 16, 17)`<br>• Arduino Uno / Nano + MKE-M15 / HC-05 (D0/D1): `Car.beginSerial(Serial, 9600)` |
+| Khởi động kết nối | Trong `setup()`, chọn **một**:<br>• ESP32 BLE nội bộ: `Car.begin()`<br>• ESP32 + MKE-M15: `Car.beginSerial(Serial2, 16, 17)`<br>• Arduino Uno / Nano + MKE-M15 (D0/D1): `Car.beginSerial(Serial, 9600)` |
 | Gọi `Car.update()` | Đầu mỗi vòng `loop()`. Không dùng `delay()` dài: quá 500 ms không có gói mới là failsafe |
 | Đọc dữ liệu | `const CarData& d = Car.data();` rồi dùng `d.x`, `d.y`, `d.isPressed(...)`... |
 
@@ -139,7 +139,7 @@ const CarData& d = Car.data();
 |---|---|
 | `d.connected` | `true` = đang kết nối với web |
 | `d.failsafe` | `true` = quá 500 ms không có lệnh mới. Khi đó `x = y = 0`, mọi nút coi như thả. **Code của bạn nên dừng động cơ** |
-| `d.classic` | `true` = đang dùng Bluetooth UART (`beginSerial`: MKE-M15 BLE/SPP hoặc HC-05) |
+| `d.classic` | `true` = đang dùng Bluetooth UART (`beginSerial`: MKE-M15 BLE/SPP) |
 | `d.changed` | `true` nếu lần `update()` này joystick hoặc nút khác lần trước |
 | `d.packets`, `d.lastPacketMs` | Tổng số gói đã nhận, `millis()` lúc nhận gói gần nhất |
 
@@ -236,7 +236,7 @@ Bánh nào quay ngược khi xe chạy tiến: đảo HIGH / LOW của bánh đ�
 Chọn chân:
 
 - **ESP32:** không dùng 6–11 (flash) và 34–39 (chỉ nhập); hạn chế 0, 2, 12, 15 (chân khởi động; GPIO2 là LED báo trạng thái); nếu dùng `beginSerial(Serial2, 16, 17)` thì để dành 16, 17 cho module Bluetooth.
-- **Arduino Uno / Nano:** `D0 (RX)` / `D1 (TX)` cho module Bluetooth MKE-M15 / HC-05 (`TX module → D0`, `RX module → D1`); dùng 4 chân PWM cứng `D5, D6, D9, D10` cho `EN` của 4 bánh; `D13` là LED báo trạng thái (`LED_BUILTIN`).
+- **Arduino Uno / Nano:** `D0 (RX)` / `D1 (TX)` cho module Bluetooth MKE-M15 (`TX module → D0`, `RX module → D1`); dùng 4 chân PWM cứng `D5, D6, D9, D10` cho `EN` của 4 bánh; `D13` là LED báo trạng thái (`LED_BUILTIN`).
 
 ### Báo PWM lên web
 
@@ -258,8 +258,8 @@ Car.reportPwm(-200, 200, -200, 200);   // xoay trái tại chỗ
 
 - Luôn gọi `Car.update()` ở đầu `loop()`. Không dùng `delay()` dài: xe sẽ phản hồi chậm và dễ bị failsafe.
 - Luôn dừng động cơ khi `!d.connected || d.failsafe`.
-- **Khi cắm MKE-M15 / HC-05 vào `D0 / D1` trên Arduino Uno / Nano:**
-  - Rút module ra khỏi `D0/D1` (hoặc gạt công tắc UART) trước khi bấm **Upload**, nạp xong cắm lại rồi **bấm Reset** trên Arduino để tự đổi tên MKE-M15. Với HC-05 trần (không có mạch chuyển mức 3.3V/5V như MKE-M15), chân `RX` module phải nối qua cầu phân áp 1 kΩ / 2 kΩ.
+- **Khi cắm MKE-M15 vào `D0 / D1` trên Arduino Uno / Nano:**
+  - Rút module ra khỏi `D0/D1` (hoặc gạt công tắc UART) trước khi bấm **Upload**, nạp xong cắm lại rồi **bấm Reset** trên Arduino để tự đổi tên MKE-M15.
   - **Về Serial Monitor:** hai ví dụ lái xe (`Arduino/DriveCar`, `Arduino/ButtonControl`) dùng cổng `Serial` (`D0/D1`, `9600 baud`) để trao đổi **gói nhị phân** (`HELLO` / `TELEMETRY` / `Car.reportPwm`) với MKE-M15 và **không in chữ ra Serial Monitor** — mở Serial Monitor ở `9600` hay `115200` sẽ thấy ký tự lạ nhị phân hoặc trống (đây là bình thường). Khi cần kiểm tra dữ liệu nhận được trên Serial Monitor, dùng ví dụ **`Arduino/ReceiveData`** (đã gọi `Car.setTelemetryEnabled(false)`) và mở Serial Monitor ở đúng **`9600 baud`**.
 - Lần đầu chạy thử nên kê xe lên cao để bánh quay tự do.
 - Từ bản **0.9.0**: hỗ trợ cả **Arduino AVR** (Uno / Nano / Mega) và **ESP32**; `Car.setName()` nhận 4 ký tự ASCII bất kỳ (tự gắn `RC-Car-`, và `-SPP` cho chế độ SPP của MKE-M15 qua `setMkeName`); ví dụ tách làm 2 thư mục `ESP32/` và `Arduino/`.
