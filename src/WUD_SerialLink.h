@@ -94,7 +94,9 @@ inline size_t sendAt(Stream& port, const char* cmd, char* resp, size_t respSize,
   while (port.available()) port.read();
   port.print(cmd);
   port.print(F("\r\n"));
+#if !defined(ESP8266)
   port.flush();
+#endif
   size_t n = 0;
   unsigned long t0 = millis();
   unsigned long lastByte = t0;
@@ -105,6 +107,9 @@ inline size_t sendAt(Stream& port, const char* cmd, char* resp, size_t respSize,
       lastByte = millis();
     }
     if (resp && n > 0 && resp[n - 1] == '\n' && millis() - lastByte >= 30) break;
+#if defined(ESP8266)
+    yield();
+#endif
   }
   if (resp && respSize > 0) resp[n] = '\0';
   return n;
@@ -145,9 +150,29 @@ inline bool setMkeName(Stream& port, const char* code) {
   snprintf(bleName, sizeof(bleName), "RC-Car-%.4s", code);
   snprintf(sppName, sizeof(sppName), "RC-Car-%.4s-SPP", code);
 
+#if defined(ESP8266)
+  // ESP8266 boot nhanh (~100 ms, nhanh hơn Uno Optiboot ~1,5 s) và ROM bootloader phun log
+  // 74880 baud ra TX (GPIO1) làm bẩn bộ đệm AT của MKE-M15 -> chờ lâu hơn, xả bộ đệm và thử lại AT.
+  delay(600);
+  char resp[48], cur[24], cmd[28];
+  bool atReady = false;
+  for (uint8_t attempt = 0; attempt < 6; attempt++) {
+    if (attempt == 0) {
+      port.print(F("\r\n"));
+      delay(80);
+    }
+    if (wud_detail::sendAt(port, "AT", resp, sizeof(resp), 300) > 0 && strstr(resp, "OK")) {
+      atReady = true;
+      break;
+    }
+    delay(150);
+  }
+  if (!atReady) return false;
+#else
   delay(350);  // đợi MKE-M15 khởi động xong
   char resp[48], cur[24], cmd[28];
   if (wud_detail::sendAt(port, "AT", resp, sizeof(resp), 200) == 0 || !strstr(resp, "OK")) return false;
+#endif
 
   bool changed = false;
   wud_detail::sendAt(port, "AT+NAMB", resp, sizeof(resp), 250);

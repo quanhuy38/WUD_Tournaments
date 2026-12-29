@@ -18,6 +18,9 @@
 #define WUD_USE_AVR_EEPROM 1
 #include <avr/eeprom.h>
 #include <avr/pgmspace.h>
+#elif defined(ESP8266)
+#define WUD_USE_ESP8266_EEPROM 1
+#include <EEPROM.h>
 #endif
 
 // Trên AVR (RAM 2 KB): đặt chuỗi định dạng log trong Flash (PROGMEM) để tiết kiệm SRAM.
@@ -55,6 +58,18 @@ portMUX_TYPE g_cfgMux = portMUX_INITIALIZER_UNLOCKED;
 #elif defined(WUD_USE_AVR_EEPROM)
 constexpr uintptr_t EEPROM_ADDR = 0;
 constexpr uint8_t EEPROM_MAGIC  = 0x5A;
+#elif defined(WUD_USE_ESP8266_EEPROM)
+constexpr int EEPROM_ADDR       = 0;
+constexpr uint8_t EEPROM_MAGIC  = 0x5A;
+constexpr size_t EEPROM_SIZE    = 1 + CONFIG_PACKET_LEN;
+bool g_eepromBegun = false;
+
+void ensureEsp8266Eeprom() {
+  if (!g_eepromBegun) {
+    EEPROM.begin(EEPROM_SIZE);
+    g_eepromBegun = true;
+  }
+}
 #endif
 
 const char* const WHEEL_NAMES[4] = {"FL", "FR", "BL", "BR"};
@@ -205,7 +220,11 @@ bool RcCar::beginCommon(bool debugMode) {
   _ledPin = STATUS_LED_PIN;
   if (_ledPin >= 0) {
     pinMode(_ledPin, OUTPUT);
+#if defined(ESP8266)
+    digitalWrite(_ledPin, HIGH);  // LED_BUILTIN trên ESP8266 sáng ở mức LOW
+#else
     digitalWrite(_ledPin, LOW);
+#endif
   }
   loadConfig();
   enterFailsafe(StopReason::Boot);
@@ -213,6 +232,8 @@ bool RcCar::beginCommon(bool debugMode) {
 #if defined(ESP32)
     uint64_t mac = ESP.getEfuseMac();
     snprintf(_name, sizeof(_name), "%s%04X", DEVICE_NAME_PREFIX, (unsigned)((mac >> 32) & 0xFFFF));
+#elif defined(ESP8266)
+    snprintf(_name, sizeof(_name), "%s%04X", DEVICE_NAME_PREFIX, (unsigned)(ESP.getChipId() & 0xFFFF));
 #else
     snprintf(_name, sizeof(_name), "%sUNO1", DEVICE_NAME_PREFIX);
 #endif
@@ -321,6 +342,12 @@ bool RcCar::begin(bool debugMode) {
   _begun = true;
   logf("[BLE] Dang phat song: %s (protocol v%d). Cho ket noi...\n", _name, PROTOCOL_VERSION);
   return true;
+}
+#elif defined(ESP8266)
+bool RcCar::begin(bool debugMode) {
+  (void)debugMode;
+  WUD_LOGF("[BLE] ESP8266 khong co BLE noi bo! Hay dung Car.beginSerial() voi module Bluetooth UART (MKE-M15 / HC-05)\n");
+  return false;
 }
 #endif
 
@@ -559,6 +586,14 @@ void RcCar::loadConfig() {
     raw[i] = eeprom_read_byte((const uint8_t*)(EEPROM_ADDR + 1 + i));
   }
   decodeConfig(raw, CONFIG_PACKET_LEN, _data.config);
+#elif defined(WUD_USE_ESP8266_EEPROM)
+  ensureEsp8266Eeprom();
+  if (EEPROM.read(EEPROM_ADDR) != EEPROM_MAGIC) return;
+  uint8_t raw[CONFIG_PACKET_LEN];
+  for (uint8_t i = 0; i < CONFIG_PACKET_LEN; i++) {
+    raw[i] = EEPROM.read(EEPROM_ADDR + 1 + i);
+  }
+  decodeConfig(raw, CONFIG_PACKET_LEN, _data.config);
 #endif
 }
 
@@ -577,6 +612,15 @@ void RcCar::saveConfig() {
   for (uint8_t i = 0; i < CONFIG_PACKET_LEN; i++) {
     eeprom_update_byte((uint8_t*)(EEPROM_ADDR + 1 + i), raw[i]);
   }
+#elif defined(WUD_USE_ESP8266_EEPROM)
+  ensureEsp8266Eeprom();
+  uint8_t raw[CONFIG_PACKET_LEN];
+  encodeConfig(_data.config, raw);
+  EEPROM.write(EEPROM_ADDR, EEPROM_MAGIC);
+  for (uint8_t i = 0; i < CONFIG_PACKET_LEN; i++) {
+    EEPROM.write(EEPROM_ADDR + 1 + i, raw[i]);
+  }
+  EEPROM.commit();
 #endif
 }
 
@@ -587,6 +631,9 @@ uint16_t RcCar::readBatteryMv() {
   if (_batPin < 0) return 0;
 #if defined(ESP32)
   return (uint16_t)(analogReadMilliVolts(_batPin) * _batRatio);
+#elif defined(ESP8266)
+  // NodeMCU / Wemos: chân A0 đo dải 0..3.3V (ESP8266EX trần là 0..1.0V -> chỉnh _batRatio tương ứng)
+  return (uint16_t)(analogRead(_batPin) * (3300.0f / 1023.0f) * _batRatio);
 #else
   return (uint16_t)(analogRead(_batPin) * (5000.0f / 1023.0f) * _batRatio);
 #endif
@@ -643,7 +690,11 @@ void RcCar::updateLed(uint32_t now) {
   if (!_data.connected) on = (now / LED_SLOW_MS) % 2;      // chờ kết nối
   else if (_data.failsafe) on = (now / LED_FAST_MS) % 2;   // đã kết nối nhưng chưa có lệnh
   else on = true;                                          // đang nhận lệnh
+#if defined(ESP8266)
+  digitalWrite(_ledPin, on ? LOW : HIGH);  // LED_BUILTIN trên ESP8266 sáng ở mức LOW
+#else
   digitalWrite(_ledPin, on ? HIGH : LOW);
+#endif
 }
 
 // ----------------------------------------------------------------------------

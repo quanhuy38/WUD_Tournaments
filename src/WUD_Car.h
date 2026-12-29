@@ -57,6 +57,10 @@ public:
   //   txPin : chân ESP32 gửi   -> RX của module
   //   baud  : baud của module, MKE-M15 / HC-05 mặc định 9600
   bool beginSerial(HardwareSerial& port, int rxPin, int txPin, uint32_t baud = 9600, bool debugMode = true);
+#elif defined(ESP8266)
+  // ESP8266 chỉ có Wi-Fi, không có BLE nội bộ -> hãy dùng beginSerial() với module Bluetooth UART.
+  [[deprecated("ESP8266 khong co BLE noi bo; hay dung Car.beginSerial() voi module Bluetooth UART (MKE-M15 / HC-05)")]]
+  bool begin(bool debugMode = true);
 #endif
 
   // Dùng trên cả Arduino (Uno/Nano/Mega) và ESP32: mở cổng HardwareSerial (ví dụ Serial trên D0/D1,

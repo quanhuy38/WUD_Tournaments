@@ -10,6 +10,8 @@
 //       void setup() { Car.setName("AA11"); Car.beginSerial(Serial2, 16, 17); }
 //   - Arduino Uno / Nano + MKE-M15 / HC-05 (cắm thẳng D0/D1):
 //       void setup() { Car.setName("UNO1"); Car.beginSerial(Serial); }
+//   - ESP8266 (NodeMCU / Wemos) + MKE-M15 / HC-05 (UART):
+//       void setup() { Car.setName("8266"); Car.beginSerial(Serial); }
 //   - Vòng lặp (giống nhau trên cả ESP32 và Arduino):
 //       void loop()  { Car.update(); const CarData& d = Car.data(); ... d.x, d.y, d.buttons ... }
 
